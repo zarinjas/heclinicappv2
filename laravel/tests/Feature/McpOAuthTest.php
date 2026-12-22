@@ -41,7 +41,7 @@ class McpOAuthTest extends TestCase
         $this->post('/oauth/token', ['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => 'https://chatgpt.com/connector/oauth/test', 'code_verifier' => str_repeat('B', 64), 'code' => $query['code']], ['Accept' => 'application/json'])->assertStatus(400);
         $tokenResponse = $this->post('/oauth/token', ['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => 'https://chatgpt.com/connector/oauth/test', 'code_verifier' => $verifier, 'code' => $query['code'], 'resource' => url('/api/mcp')], ['Accept' => 'application/json'])->assertOk();
         $token = $tokenResponse->json('access_token');
-        $this->withHeader('Authorization', 'Bearer '.$token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertOk()->assertJsonCount(13, 'result.tools');
+        $this->withHeader('Authorization', 'Bearer '.$token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertOk()->assertJsonCount(15, 'result.tools');
         Setting::where('key', 'mcp_enabled')->update(['value' => '0']);
         $this->withHeader('Authorization', 'Bearer '.$token)->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertStatus(503);
         Setting::where('key', 'mcp_enabled')->update(['value' => '1']);

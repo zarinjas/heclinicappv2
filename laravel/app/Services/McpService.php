@@ -4,13 +4,18 @@ namespace App\Services;
 
 use App\Models\Appointment;
 use App\Models\Branch;
+use App\Models\CmsArticle;
 use App\Models\CmsPromotion;
+use App\Models\CmsServicePackage;
+use App\Models\CmsSlider;
+use App\Models\CmsVideo;
 use App\Models\Doctor;
 use App\Models\McpAuditLog;
 use App\Models\NotificationLog;
 use App\Models\Patient;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 /**
  * Implements the tools exposed to Claude (and any other MCP client) through
@@ -31,6 +36,16 @@ final class McpService
     public function tools(): array
     {
         $tools = [
+            [
+                'name' => 'list_mobile_content',
+                'description' => 'List mobile app CMS content, including inactive or draft items. Choose articles, sliders, service_packages, or videos.',
+                'inputSchema' => ['type' => 'object', 'properties' => ['type' => ['type' => 'string', 'enum' => ['articles', 'sliders', 'service_packages', 'videos']], 'limit' => ['type' => 'integer', 'description' => 'Maximum 100; default 25']], 'required' => ['type'], 'additionalProperties' => false],
+            ],
+            [
+                'name' => 'create_mobile_article',
+                'description' => 'Create a CMS article for the mobile app. A published article can be visible to users. Confirm title, content and status before calling.',
+                'inputSchema' => ['type' => 'object', 'properties' => ['title' => ['type' => 'string'], 'body' => ['type' => 'string'], 'excerpt' => ['type' => 'string'], 'author_name' => ['type' => 'string'], 'status' => ['type' => 'string', 'enum' => ['draft', 'published']]], 'required' => ['title', 'body'], 'additionalProperties' => false],
+            ],
             [
                 'name' => 'plato_search_patients',
                 'description' => 'Search Plato patient records by name, NRIC, or telephone. Returns the matching records supplied by Plato.',
@@ -192,7 +207,7 @@ final class McpService
             ],
         ];
 
-        $writeTools = ['create_promotion', 'send_push_notification', 'send_campaign_notification'];
+        $writeTools = ['create_promotion', 'send_push_notification', 'send_campaign_notification', 'create_mobile_article'];
 
         return array_map(static function (array $tool) use ($writeTools): array {
             $tool['annotations'] = ['readOnlyHint' => ! in_array($tool['name'], $writeTools, true)];
@@ -210,6 +225,8 @@ final class McpService
     public function call(string $name, array $arguments): array
     {
         $data = match ($name) {
+            'list_mobile_content' => $this->listMobileContent($arguments),
+            'create_mobile_article' => $this->createMobileArticle($arguments),
             'plato_search_patients' => $this->platoSearchPatients($arguments),
             'plato_list_appointments' => $this->platoListAppointments($arguments),
             'list_branches' => ['branches' => Branch::query()->orderBy('name')->get(['id', 'name', 'address', 'phone', 'email', 'operating_hours', 'is_active', 'is_visible_in_app'])->toArray()],
@@ -232,6 +249,35 @@ final class McpService
     // -------------------------------------------------------------------------
     // Tools
     // -------------------------------------------------------------------------
+
+    private function listMobileContent(array $args): array
+    {
+        $model = match ($args['type'] ?? null) {
+            'articles' => CmsArticle::class,
+            'sliders' => CmsSlider::class,
+            'service_packages' => CmsServicePackage::class,
+            'videos' => CmsVideo::class,
+            default => throw new \InvalidArgumentException('Choose articles, sliders, service_packages, or videos.'),
+        };
+
+        return ['type' => $args['type'], 'items' => $model::query()->latest('id')->limit($this->limit($args, 25, 100))->get()->toArray()];
+    }
+
+    private function createMobileArticle(array $args): array
+    {
+        $data = Validator::make($args, [
+            'title' => ['required', 'string', 'max:255'], 'body' => ['required', 'string'],
+            'excerpt' => ['nullable', 'string'], 'author_name' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:draft,published'],
+        ])->validate();
+        $data['status'] = $data['status'] ?? 'draft';
+        if ($data['status'] === 'published') {
+            $data['published_at'] = now();
+        }
+        $article = CmsArticle::create($data);
+
+        return ['created' => true, 'id' => $article->id, 'title' => $article->title, 'status' => $article->status];
+    }
 
     private function platoSearchPatients(array $args): array
     {

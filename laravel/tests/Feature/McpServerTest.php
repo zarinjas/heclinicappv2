@@ -146,6 +146,17 @@ class McpServerTest extends TestCase
         Http::assertSent(fn ($request) => str_contains($request->url(), '/search/patient') && $request['name'] === 'Patient Example');
     }
 
+    public function test_mobile_article_is_created_as_draft_and_listed(): void
+    {
+        $token = $this->enableMcp();
+        $create = $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'create_mobile_article', 'arguments' => ['title' => 'Test article', 'body' => 'Test content']]]);
+        $create->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertDatabaseHas('cms_articles', ['title' => 'Test article', 'status' => 'draft']);
+        $list = $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => 'list_mobile_content', 'arguments' => ['type' => 'articles']]]);
+        $list->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertStringContainsString('Test article', $list->json('result.content.0.text'));
+    }
+
     public function test_create_promotion_tool_creates_row_and_audit_log(): void
     {
         $token = $this->enableMcp();

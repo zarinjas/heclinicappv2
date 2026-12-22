@@ -206,7 +206,7 @@ class McpServerController extends Controller
             'You are connected to the He Clinic admin panel.',
             'Use these tools to answer admin questions about patients, registrations, campaigns, promotions and notifications.',
             'Some tools mask contact details; Plato tools return the records provided by Plato.',
-            'WRITE tools (create_promotion, send_push_notification, send_campaign_notification) change real data or message real patients.',
+            'WRITE tools (create_promotion, create_mobile_article, send_push_notification, send_campaign_notification) change real data or message real patients.',
             'Before calling any write tool you MUST show the user exactly what will happen (title, body, audience/campaign) and wait for explicit confirmation.',
         ]);
     }

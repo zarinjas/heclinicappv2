@@ -35,7 +35,7 @@ class McpController extends Controller
             'lastUsedAt' => $settings['mcp_last_used_at'] ?? null,
             'tools' => $this->service->tools(),
             'logs' => McpAuditLog::query()->latest()->limit(20)->get(),
-            'writeTools' => ['create_promotion', 'send_push_notification', 'send_campaign_notification'],
+            'writeTools' => ['create_promotion', 'send_push_notification', 'send_campaign_notification', 'create_mobile_article'],
         ]);
     }
 
