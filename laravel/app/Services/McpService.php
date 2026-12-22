@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Appointment;
+use App\Models\Branch;
 use App\Models\CmsPromotion;
+use App\Models\Doctor;
 use App\Models\McpAuditLog;
 use App\Models\NotificationLog;
 use App\Models\Patient;
@@ -29,6 +31,25 @@ final class McpService
     public function tools(): array
     {
         $tools = [
+            [
+                'name' => 'list_branches',
+                'description' => 'List clinic branches and their contact and operating details.',
+                'inputSchema' => ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
+            ],
+            [
+                'name' => 'list_doctors',
+                'description' => 'List doctors, specialties, branch assignments and status.',
+                'inputSchema' => ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
+            ],
+            [
+                'name' => 'list_appointments',
+                'description' => 'List local appointments by date range. Patient contact details are masked.',
+                'inputSchema' => ['type' => 'object', 'properties' => [
+                    'from' => ['type' => 'string', 'description' => 'Start date YYYY-MM-DD'],
+                    'to' => ['type' => 'string', 'description' => 'End date YYYY-MM-DD'],
+                    'limit' => ['type' => 'integer', 'description' => 'Maximum 100; default 25'],
+                ], 'additionalProperties' => false],
+            ],
             [
                 'name' => 'get_dashboard_stats',
                 'description' => 'Get a snapshot of the clinic: total patients, new registrations in the last 30 days, how many patients can receive push, appointments this month, notification totals, and the top registration campaigns. Use for "how are we doing" / summary questions.',
@@ -171,6 +192,9 @@ final class McpService
     public function call(string $name, array $arguments): array
     {
         $data = match ($name) {
+            'list_branches' => ['branches' => Branch::query()->orderBy('name')->get(['id', 'name', 'address', 'phone', 'email', 'operating_hours', 'is_active', 'is_visible_in_app'])->toArray()],
+            'list_doctors' => ['doctors' => Doctor::query()->orderBy('name')->get(['id', 'name', 'specialty', 'branch_id', 'is_active', 'is_visible_in_app'])->toArray()],
+            'list_appointments' => $this->listAppointments($arguments),
             'get_dashboard_stats' => $this->getDashboardStats(),
             'list_registrations' => $this->listRegistrations($arguments),
             'campaign_report' => $this->campaignReport($arguments),
@@ -188,6 +212,23 @@ final class McpService
     // -------------------------------------------------------------------------
     // Tools
     // -------------------------------------------------------------------------
+
+    private function listAppointments(array $args): array
+    {
+        [$from, $to] = $this->dateRange($args, 30);
+        $rows = Appointment::query()->whereDate('appointment_date', '>=', $from->toDateString())->whereDate('appointment_date', '<=', $to->toDateString())->orderBy('appointment_date')->orderBy('appointment_time')->limit($this->limit($args, 25, 100))->get(['id', 'patient_name', 'patient_phone', 'branch_name', 'doctor_name', 'appointment_date', 'appointment_time', 'status'])->map(fn (Appointment $appointment) => [
+            'id' => $appointment->id,
+            'patient_name' => $appointment->patient_name,
+            'patient_phone' => $this->maskPhone($appointment->patient_phone),
+            'branch_name' => $appointment->branch_name,
+            'doctor_name' => $appointment->doctor_name,
+            'date' => $appointment->appointment_date?->toDateString(),
+            'time' => $appointment->appointment_time,
+            'status' => $appointment->status,
+        ])->all();
+
+        return ['from' => $from->toDateString(), 'to' => $to->toDateString(), 'appointments' => $rows];
+    }
 
     private function getDashboardStats(): array
     {

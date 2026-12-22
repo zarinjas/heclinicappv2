@@ -246,7 +246,7 @@
     {{-- Tools --}}
     <div class="bg-white rounded-xl border border-gray-200 p-6">
         <h2 class="text-lg font-semibold text-[#0F1B3D] mb-1">Tool yang tersedia untuk Claude</h2>
-        <p class="text-sm text-gray-500 mb-4">Ini yang Claude boleh lakukan melalui sambungan ini.</p>
+        <p class="text-sm text-gray-600 mb-4">Claude dan ChatGPT boleh menggunakan {{ count($tools) }} tool di bawah. Fungsi panel yang tidak disenaraikan belum tersedia melalui AI.</p>
 
         <div class="overflow-x-auto">
             <table class="w-full text-sm">

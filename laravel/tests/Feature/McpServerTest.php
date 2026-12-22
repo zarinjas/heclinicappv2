@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Appointment;
+use App\Models\Branch;
+use App\Models\Doctor;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Models\User;
@@ -112,6 +115,21 @@ class McpServerTest extends TestCase
 
         $response->assertOk()->assertJsonPath('result.isError', false);
         $this->assertStringContainsString('patients', $response->json('result.content.0.text'));
+    }
+
+    public function test_clinic_directory_and_appointments_tools_run(): void
+    {
+        $token = $this->enableMcp();
+        $branch = Branch::create(['name' => 'Demo Branch', 'is_active' => true]);
+        Doctor::create(['name' => 'Demo Doctor', 'branch_id' => $branch->id, 'is_active' => true]);
+        Appointment::create(['patient_name' => 'Demo Patient', 'patient_phone' => '60123456789', 'appointment_date' => now()->toDateString(), 'appointment_time' => '10:00', 'status' => 'pending']);
+
+        foreach (['list_branches' => 'Demo Branch', 'list_doctors' => 'Demo Doctor', 'list_appointments' => 'Demo Patient'] as $name => $expected) {
+            $response = $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $name, 'arguments' => new \stdClass]]);
+            $response->assertOk()->assertJsonPath('result.isError', false);
+            $this->assertStringContainsString($expected, $response->json('result.content.0.text'));
+        }
+        $this->assertStringNotContainsString('60123456789', $response->json('result.content.0.text'));
     }
 
     public function test_create_promotion_tool_creates_row_and_audit_log(): void
