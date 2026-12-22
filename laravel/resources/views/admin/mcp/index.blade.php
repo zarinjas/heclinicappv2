@@ -1,7 +1,7 @@
 @extends('layouts.admin')
 
-@section('title', 'Claude / MCP')
-@section('subtitle', 'Sambungkan Claude ke admin panel supaya admin boleh suruh Claude buat kerja — semak pendaftaran campaign, hantar push, dan buat promo — guna bahasa biasa.')
+@section('title', 'AI / MCP')
+@section('subtitle', 'Sambungkan Claude atau ChatGPT untuk menggunakan tool admin melalui arahan bahasa biasa.')
 
 @section('content')
 @php
@@ -42,8 +42,8 @@
                     @endif
                 </div>
                 <p class="text-sm text-gray-500">
-                    Apabila diaktifkan, Claude boleh membaca data admin dan melakukan tindakan (hantar push, buat promo)
-                    menggunakan token di bawah. Setiap tindakan direkodkan di bahagian <strong>Sejarah aktiviti</strong>.
+                    Apabila diaktifkan, aplikasi AI yang disambungkan boleh menggunakan tool yang disenaraikan di bawah,
+                    termasuk membaca data dan melakukan tindakan seperti menghantar push dan membuat promo.
                 </p>
             </div>
 
@@ -117,8 +117,33 @@
 
     {{-- Setup steps --}}
     <div class="bg-white rounded-xl border border-gray-200 p-6">
-        <h2 class="text-lg font-semibold text-[#0F1B3D] mb-1">Cara sambung ke Claude</h2>
-        <p class="text-sm text-gray-500 mb-6">Pilih salah satu cara di bawah. Cara A paling mudah dan sesuai untuk kebanyakan orang.</p>
+        <h2 class="text-lg font-semibold text-[#0F1B3D] mb-1">Pilih aplikasi AI</h2>
+        <p class="text-sm text-gray-500 mb-6">Pilih aplikasi untuk melihat panduan sambungan. Server mesti boleh dicapai melalui HTTPS awam.</p>
+
+        <details class="border border-gray-200 rounded-xl p-4 mb-5">
+            <summary class="cursor-pointer font-semibold text-[#0F1B3D]">ChatGPT — panduan sambungan</summary>
+            <ol class="list-decimal ml-5 mt-3 space-y-2 text-sm text-gray-600">
+                <li>Aktifkan MCP di atas. Di ChatGPT web, buka Plugins dan pilih Add custom MCP server.</li>
+                <li>Masukkan Server URL di atas, pilih OAuth sebagai authentication dan cipta plugin. Ketersediaan bergantung pada pelan dan kebenaran workspace.</li>
+                <li>Log masuk ke admin He Clinic sebagai super admin apabila diminta dan tekan Benarkan. Token Claude tidak diperlukan.</li>
+                <li>Mulakan perbualan baharu, pilih plugin tersebut, kemudian cuba minta ringkasan klinik.</li>
+            </ol>
+            <p class="mt-3 text-sm text-gray-600">Rujuk <a class="text-[#008c77] underline" href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noopener noreferrer">panduan ChatGPT</a>.</p>
+        </details>
+
+        <details open class="border border-gray-200 rounded-xl p-4">
+        <summary class="cursor-pointer font-semibold text-[#0F1B3D] mb-4">Claude — panduan sambungan</summary>
+
+        <div class="border border-gray-200 rounded-xl overflow-hidden mb-5">
+            <div class="bg-gray-50 px-4 py-3 border-b border-gray-200">
+                <h3 class="text-sm font-semibold text-[#0F1B3D]">Claude — sambungan terus</h3>
+            </div>
+            <ol class="list-decimal ml-9 p-4 space-y-2 text-sm text-gray-600">
+                <li>Di Claude, buka Connectors dan pilih Add custom connector.</li>
+                <li>Masukkan Server URL di atas. Pilih API key sebagai kaedah log masuk.</li>
+                <li>Masukkan token akses dan pilih Authorization: Bearer. Simpan, kemudian hidupkan connector dalam perbualan.</li>
+            </ol>
+        </div>
 
         @if ($token === '')
             <div class="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 mb-6 text-sm">
@@ -188,6 +213,7 @@
                 </div>
             </div>
         </div>
+        </details>
     </div>
 
     {{-- Test / example prompts --}}
@@ -213,8 +239,7 @@
         </div>
 
         <div class="mt-4 bg-blue-50 border border-blue-200 text-blue-800 rounded-lg px-4 py-3 text-sm">
-            <strong>Penting:</strong> Untuk tindakan yang menghantar mesej kepada patient (push / promo), Claude akan tunjuk draf dahulu dan tunggu pengesahan anda.
-            Semak betul-betul sebelum tekan “ya”.
+            <strong>Penting:</strong> Tindakan tulis boleh mengubah data atau menghantar mesej sebenar. Semak draf dan penerima sebelum meneruskan; pengesahan bergantung pada aplikasi AI dan tidak dikuatkuasakan oleh server ini.
         </div>
     </div>
 

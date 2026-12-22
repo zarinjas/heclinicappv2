@@ -45,6 +45,7 @@ jobs:
             --exclude '.env' --exclude '.env.*' \
             --exclude 'vendor/' --exclude 'node_modules/' \
             --exclude 'storage/logs/*' --exclude 'storage/framework/cache/*' \
+            --exclude 'storage/oauth-private.key' --exclude 'storage/oauth-public.key' \
             --exclude 'storage/framework/sessions/*' --exclude 'storage/framework/views/*' \
             --exclude 'bootstrap/cache/*' --exclude 'public/storage' --exclude 'public/build/' \
             --exclude 'storage/app/public/' \
@@ -52,7 +53,11 @@ jobs:
           sudo chown -R hemed2668:hemed2668 "$DST"
           cd "$DST"
           sudo -u hemed2668 composer install --no-dev --optimize-autoloader --no-interaction
-          sudo -u hemed2668 php artisan migrate --force --no-interaction || true
+          sudo -u hemed2668 php artisan migrate --force --no-interaction
+          if [ ! -f storage/oauth-private.key ] && [ ! -f storage/oauth-public.key ]; then
+            sudo -u hemed2668 php artisan passport:keys --no-interaction
+          fi
+          test -f storage/oauth-private.key && test -f storage/oauth-public.key
 
           # Seed the admin-editable legal pages (Privacy Policy & Terms of
           # Service). Deployed by `php artisan migrate` alone, the

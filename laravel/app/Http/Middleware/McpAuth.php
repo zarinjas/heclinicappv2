@@ -6,6 +6,7 @@ use App\Models\Setting;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -24,20 +25,27 @@ class McpAuth
 
         $stored = Setting::where('key', 'mcp_token')->value('value');
 
-        if (! is_string($stored) || $stored === '') {
-            return $this->error('No MCP token has been generated yet.', -32001, 401);
-        }
-
+        $expected = null;
         try {
-            $expected = Crypt::decryptString($stored);
+            if (is_string($stored) && $stored !== '') {
+                $expected = Crypt::decryptString($stored);
+            }
         } catch (\Throwable) {
-            return $this->error('MCP token could not be read. Regenerate it in the admin panel.', -32001, 401);
+            // OAuth remains available if the independently managed Claude token is unreadable.
         }
 
         $provided = $request->bearerToken() ?: $request->header('X-Mcp-Token');
 
-        if (! is_string($provided) || $provided === '' || ! hash_equals($expected, $provided)) {
-            return $this->error('Invalid or missing MCP token.', -32001, 401);
+        if (! is_string($provided) || $provided === '' || ! is_string($expected) || ! hash_equals($expected, $provided)) {
+            $user = is_string($provided) && substr_count($provided, '.') === 2
+                ? Auth::guard('mcp-oauth')->user()
+                : null;
+
+            if (! $user || ! $user->isSuperAdmin() || ! $user->tokenCan('mcp:use')) {
+                return $this->error('Invalid or missing MCP token.', -32001, 401);
+            }
+
+            $request->setUserResolver(fn () => $user);
         }
 
         // Visible on the admin page so the client can confirm Claude connected.
@@ -55,6 +63,6 @@ class McpAuth
             'jsonrpc' => '2.0',
             'id' => null,
             'error' => ['code' => $code, 'message' => $message],
-        ], $status)->header('WWW-Authenticate', 'Bearer');
+        ], $status)->header('WWW-Authenticate', 'Bearer resource_metadata="'.url('/.well-known/oauth-protected-resource/api/mcp').'"');
     }
 }

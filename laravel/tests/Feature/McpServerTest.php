@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Tests\TestCase;
@@ -72,6 +73,21 @@ class McpServerTest extends TestCase
         $names = array_column($response->json('result.tools'), 'name');
         $this->assertContains('send_campaign_notification', $names);
         $this->assertContains('list_registrations', $names);
+        $tools = collect($response->json('result.tools'))->keyBy('name');
+        $this->assertTrue($tools['list_registrations']['annotations']['readOnlyHint']);
+        $this->assertFalse($tools['send_campaign_notification']['annotations']['readOnlyHint']);
+    }
+
+    public function test_targeted_push_without_a_device_does_not_broadcast(): void
+    {
+        Patient::create(['name' => 'Other', 'telephone' => '60123456789', 'password' => bcrypt('secret123'), 'idplato' => 'other', 'fcm_token' => 'other-device']);
+        Patient::create(['name' => 'Target', 'telephone' => '60123456780', 'password' => bcrypt('secret123'), 'idplato' => 'target']);
+
+        $service = app(NotificationService::class);
+        $method = new \ReflectionMethod($service, 'resolveDeviceTokens');
+
+        $this->assertSame([], $method->invoke($service, ['patient_ids' => ['target']]));
+        $this->assertSame(['other-device'], $method->invoke($service, []));
     }
 
     public function test_initialized_notification_returns_202(): void
@@ -152,7 +168,7 @@ class McpServerTest extends TestCase
         $this->actingAs($admin)
             ->get('/admin/mcp')
             ->assertOk()
-            ->assertSee('Claude / MCP')
+            ->assertSee('AI / MCP')
             ->assertSee('/api/mcp');
     }
 

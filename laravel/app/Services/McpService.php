@@ -28,7 +28,7 @@ final class McpService
      */
     public function tools(): array
     {
-        return [
+        $tools = [
             [
                 'name' => 'get_dashboard_stats',
                 'description' => 'Get a snapshot of the clinic: total patients, new registrations in the last 30 days, how many patients can receive push, appointments this month, notification totals, and the top registration campaigns. Use for "how are we doing" / summary questions.',
@@ -152,6 +152,14 @@ final class McpService
                 ],
             ],
         ];
+
+        $writeTools = ['create_promotion', 'send_push_notification', 'send_campaign_notification'];
+
+        return array_map(static function (array $tool) use ($writeTools): array {
+            $tool['annotations'] = ['readOnlyHint' => ! in_array($tool['name'], $writeTools, true)];
+
+            return $tool;
+        }, $tools);
     }
 
     /**

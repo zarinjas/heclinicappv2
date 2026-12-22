@@ -413,6 +413,11 @@ final class NotificationService
             return $query->where('name', 'like', "%{$targetTerm}%")->pluck('fcm_token')->all();
         }
 
+        // A targeted request with no matching device must never become a broadcast.
+        if ($patientIds !== []) {
+            return [];
+        }
+
         $branchIds = array_filter((array) ($payload['branch_ids'] ?? []));
         $doctorIds = array_filter((array) ($payload['doctor_ids'] ?? []));
         $dateRange = $payload['target_date_range'] ?? null;
@@ -710,7 +715,9 @@ final class NotificationService
         }
 
         if (in_array('in_app', $channels, true)) {
-            $delivered['in_app'] = $this->writeInAppNotify($log->title, $log->body, 'profile', 'manual', $patientId, $log->image_url);
+            $delivered['in_app'] = $targetType === 'specific_patient' && $patientId === null
+                ? false
+                : $this->writeInAppNotify($log->title, $log->body, 'profile', 'manual', $patientId, $log->image_url);
         }
 
         $log->update([

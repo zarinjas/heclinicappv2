@@ -15,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->validateCsrfTokens(except: ['oauth/register']);
+        $middleware->web(append: [\App\Http\Middleware\McpOAuthAdmin::class]);
         $middleware->alias([
             'role' => RoleMiddleware::class,
             'mcp.auth' => McpAuth::class,

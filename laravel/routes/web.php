@@ -24,6 +24,7 @@ use App\Http\Controllers\Admin\LoyaltyConfigController;
 use App\Http\Controllers\Admin\LoyaltyRedemptionController;
 use App\Http\Controllers\Admin\LoyaltyRewardController;
 use App\Http\Controllers\Admin\McpController;
+use Laravel\Mcp\Facades\Mcp;
 use App\Http\Controllers\Admin\NotificationController;
 use App\Http\Controllers\Admin\PatientController;
 use App\Http\Controllers\Admin\PatientDuplicateController;
@@ -37,6 +38,10 @@ use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\PatientDocumentFileController;
 use App\Http\Controllers\PublicInfoController;
 use Illuminate\Support\Facades\Route;
+
+Route::middleware('throttle:20,1')->group(function (): void {
+    Mcp::oauthRoutes();
+});
 
 Route::get('/', function () {
     return redirect()->route('admin.login');
