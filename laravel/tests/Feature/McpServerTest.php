@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class McpServerTest extends TestCase
@@ -130,6 +131,19 @@ class McpServerTest extends TestCase
             $this->assertStringContainsString($expected, $response->json('result.content.0.text'));
         }
         $this->assertStringNotContainsString('60123456789', $response->json('result.content.0.text'));
+    }
+
+    public function test_plato_search_uses_configured_proxy_and_does_not_log_patient_data(): void
+    {
+        $token = $this->enableMcp();
+        config(['plato.base_url' => 'https://plato.example.test/api', 'plato.cache.store' => 'array', 'plato.cache.enabled' => false]);
+        Http::fake(['plato.example.test/*' => Http::response([['name' => 'Patient Example']], 200)]);
+
+        $response = $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'plato_search_patients', 'arguments' => ['name' => 'Patient Example']]]);
+        $response->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertStringContainsString('Patient Example', $response->json('result.content.0.text'));
+        $this->assertDatabaseHas('mcp_audit_logs', ['tool' => 'plato_search_patients', 'summary' => 'Plato data retrieved.']);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/search/patient') && $request['name'] === 'Patient Example');
     }
 
     public function test_create_promotion_tool_creates_row_and_audit_log(): void

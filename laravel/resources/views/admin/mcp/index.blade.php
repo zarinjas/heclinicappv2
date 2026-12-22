@@ -338,7 +338,7 @@
             <li>Jika token bocor atau staf berhenti, tekan <strong>Jana token baharu</strong> — token lama terus mati.</li>
             <li>Matikan MCP (<strong>Matikan MCP</strong>) apabila tidak digunakan.</li>
             <li>Semua tindakan tulis direkodkan di <strong>Sejarah aktiviti</strong> untuk semakan.</li>
-            <li>Nombor telefon & emel dipaparkan bertopeng kepada Claude; buka admin panel untuk maklumat penuh.</li>
+            <li>Tool Plato boleh mengembalikan maklumat pesakit penuh kepada AI yang disambungkan. Pastikan hanya pihak yang diberi akses menggunakan sambungan ini.</li>
         </ul>
     </div>
 </div>

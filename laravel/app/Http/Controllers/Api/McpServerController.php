@@ -173,7 +173,8 @@ class McpServerController extends Controller
         try {
             $result = $service->call($name, $arguments);
 
-            $this->audit($request, $name, $arguments, 'success', $this->summarize($result));
+            $sensitivePlatoRead = in_array($name, ['plato_search_patients', 'plato_list_appointments'], true);
+            $this->audit($request, $name, $sensitivePlatoRead ? [] : $arguments, 'success', $sensitivePlatoRead ? 'Plato data retrieved.' : $this->summarize($result));
 
             return $result;
         } catch (\Throwable $e) {
@@ -204,7 +205,7 @@ class McpServerController extends Controller
         return implode(' ', [
             'You are connected to the He Clinic admin panel.',
             'Use these tools to answer admin questions about patients, registrations, campaigns, promotions and notifications.',
-            'Contact details are masked; do not attempt to bypass that.',
+            'Some tools mask contact details; Plato tools return the records provided by Plato.',
             'WRITE tools (create_promotion, send_push_notification, send_campaign_notification) change real data or message real patients.',
             'Before calling any write tool you MUST show the user exactly what will happen (title, body, audience/campaign) and wait for explicit confirmation.',
         ]);

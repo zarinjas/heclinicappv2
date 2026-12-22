@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class McpService
 {
-    public function __construct(private readonly NotificationService $notifications) {}
+    public function __construct(private readonly NotificationService $notifications, private readonly PlatoProxyService $plato) {}
 
     /**
      * Tool catalogue returned by `tools/list`.
@@ -31,6 +31,24 @@ final class McpService
     public function tools(): array
     {
         $tools = [
+            [
+                'name' => 'plato_search_patients',
+                'description' => 'Search Plato patient records by name, NRIC, or telephone. Returns the matching records supplied by Plato.',
+                'inputSchema' => ['type' => 'object', 'properties' => [
+                    'name' => ['type' => 'string'],
+                    'nric' => ['type' => 'string'],
+                    'telephone' => ['type' => 'string'],
+                ], 'additionalProperties' => false],
+            ],
+            [
+                'name' => 'plato_list_appointments',
+                'description' => 'List appointments from Plato with optional date, doctor, facility and status filters.',
+                'inputSchema' => ['type' => 'object', 'properties' => [
+                    'date_from' => ['type' => 'string'], 'date_to' => ['type' => 'string'],
+                    'doctor_id' => ['type' => 'string'], 'facility_id' => ['type' => 'string'],
+                    'status' => ['type' => 'string'], 'current_page' => ['type' => 'integer'],
+                ], 'additionalProperties' => false],
+            ],
             [
                 'name' => 'list_branches',
                 'description' => 'List clinic branches and their contact and operating details.',
@@ -192,6 +210,8 @@ final class McpService
     public function call(string $name, array $arguments): array
     {
         $data = match ($name) {
+            'plato_search_patients' => $this->platoSearchPatients($arguments),
+            'plato_list_appointments' => $this->platoListAppointments($arguments),
             'list_branches' => ['branches' => Branch::query()->orderBy('name')->get(['id', 'name', 'address', 'phone', 'email', 'operating_hours', 'is_active', 'is_visible_in_app'])->toArray()],
             'list_doctors' => ['doctors' => Doctor::query()->orderBy('name')->get(['id', 'name', 'specialty', 'branch_id', 'is_active', 'is_visible_in_app'])->toArray()],
             'list_appointments' => $this->listAppointments($arguments),
@@ -212,6 +232,33 @@ final class McpService
     // -------------------------------------------------------------------------
     // Tools
     // -------------------------------------------------------------------------
+
+    private function platoSearchPatients(array $args): array
+    {
+        $query = array_filter(array_intersect_key($args, array_flip(['name', 'nric', 'telephone'])), fn ($value) => is_string($value) && trim($value) !== '');
+        if ($query === []) {
+            throw new \InvalidArgumentException('Provide a patient name, NRIC or telephone.');
+        }
+
+        return $this->platoResult('search/patient', $query);
+    }
+
+    private function platoListAppointments(array $args): array
+    {
+        $query = array_intersect_key($args, array_flip(['date_from', 'date_to', 'doctor_id', 'facility_id', 'status', 'current_page']));
+
+        return $this->platoResult('appointment', $query);
+    }
+
+    private function platoResult(string $path, array $query): array
+    {
+        $result = $this->plato->proxy('GET', $path, $query);
+        if (! empty($result['error']) || ($result['status'] ?? 500) >= 400) {
+            throw new \RuntimeException('Plato request failed: '.($result['message'] ?? 'service unavailable'));
+        }
+
+        return ['data' => $result['data'] ?? [], 'stale' => (bool) ($result['stale'] ?? false)];
+    }
 
     private function listAppointments(array $args): array
     {
