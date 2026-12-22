@@ -308,6 +308,11 @@ final class PlatoProxyService
 
     public function healthCheck(): array
     {
+        return Cache::remember('plato:health', 60, fn () => $this->probeHealth());
+    }
+
+    private function probeHealth(): array
+    {
         $token = $this->token();
         $tokenConfigured = ! empty($token);
         $platoConnected = false;
@@ -405,6 +410,7 @@ final class PlatoProxyService
             'plato:cache_enabled',
             'plato:proxy_rate_limit',
             'plato:voucher_path',
+            'plato:health',
         ] as $key) {
             Cache::forget($key);
         }

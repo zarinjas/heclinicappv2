@@ -55,6 +55,7 @@ class PlatoProxyServiceTest extends TestCase
         $health = $service->healthCheck();
         $this->assertTrue($health['plato_connected']);
         $this->assertSame(200, $health['plato_http_status']);
+        $this->assertSame($health, $service->healthCheck());
         $this->assertSame(200, $service->proxy('POST', 'appointment', [], ['date' => '2030-01-01'])['status']);
         Http::assertSentCount(4);
     }
