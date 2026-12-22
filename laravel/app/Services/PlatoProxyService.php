@@ -127,18 +127,17 @@ final class PlatoProxyService
 
         try {
             $result = $this->withConcurrency(function () use ($method, $url, $query, $body): array {
-                $http = Http::timeout($this->timeout())
-                    ->withToken($this->token())
-                    ->acceptJson()
-                    ->asJson();
+                $response = $this->withTokenFallback(function (string $token) use ($method, $url, $query, $body): Response {
+                    $http = Http::timeout($this->timeout())->withToken($token)->acceptJson()->asJson();
 
-                $response = match ($method) {
-                    'GET' => $http->get($url, $query),
-                    'POST' => $http->post($url, $body),
-                    'PUT', 'PATCH' => $http->send($method, $url, ['json' => $body, 'query' => $query]),
-                    'DELETE' => $http->delete($url, $query),
-                    default => throw new \InvalidArgumentException("HTTP method '{$method}' is not supported by the proxy."),
-                };
+                    return match ($method) {
+                        'GET' => $http->get($url, $query),
+                        'POST' => $http->post($url, $body),
+                        'PUT', 'PATCH' => $http->send($method, $url, ['json' => $body, 'query' => $query]),
+                        'DELETE' => $http->delete($url, $query),
+                        default => throw new \InvalidArgumentException("HTTP method '{$method}' is not supported by the proxy."),
+                    };
+                });
 
                 return $this->buildResponse($response);
             });
@@ -285,22 +284,23 @@ final class PlatoProxyService
             ? $path
             : rtrim($this->baseUrl(), '/').'/'.ltrim($path, '/');
 
+        return $this->withTokenFallback(fn (string $token) => Http::timeout($this->timeout())->withToken($token)->get($url));
+    }
+
+    private function withTokenFallback(callable $send): Response
+    {
         $databaseToken = $this->token();
-        $response = Http::timeout($this->timeout())
-            ->withToken($databaseToken)
-            ->get($url);
+        $response = $send($databaseToken);
 
         // The admin UI stores a token in the database, which can outlive a
         // rotated deployment token in .env. Retry once with the deployment
-        // token so existing PDF links do not fail with 401 until someone
+        // token after an explicit 401 until someone
         // manually opens the settings page.
         $deploymentToken = (string) config('plato.api_token');
         if ($response->status() === 401
             && $deploymentToken !== ''
             && ! hash_equals($databaseToken, $deploymentToken)) {
-            $response = Http::timeout($this->timeout())
-                ->withToken($deploymentToken)
-                ->get($url);
+            return $send($deploymentToken);
         }
 
         return $response;
@@ -311,15 +311,17 @@ final class PlatoProxyService
         $token = $this->token();
         $tokenConfigured = ! empty($token);
         $platoConnected = false;
+        $upstreamStatus = null;
         $baseUrl = $this->baseUrl();
 
         if ($tokenConfigured) {
             try {
-                $response = Http::timeout(10)
-                    ->withToken($token)
+                $response = $this->withTokenFallback(fn (string $credential) => Http::timeout(10)
+                    ->withToken($credential)
                     ->acceptJson()
-                    ->get(rtrim($baseUrl, '/').'/facility', ['current_page' => 1]);
+                    ->get(rtrim($baseUrl, '/').'/systemsetup'));
 
+                $upstreamStatus = $response->status();
                 $platoConnected = $response->successful();
             } catch (\Exception $e) {
                 $platoConnected = false;
@@ -329,6 +331,7 @@ final class PlatoProxyService
         return [
             'status' => 'ok',
             'plato_connected' => $platoConnected,
+            'plato_http_status' => $upstreamStatus,
             'token_configured' => $tokenConfigured,
             'base_url' => $baseUrl,
         ];

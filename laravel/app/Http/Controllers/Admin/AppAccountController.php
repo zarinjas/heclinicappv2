@@ -5,13 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Patient;
 use App\Services\PatientMergeService;
+use App\Services\PlatoAccountLinkService;
 use App\Services\PlatoPatientMergeService;
 use App\Services\PlatoProxyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -164,99 +164,36 @@ class AppAccountController extends Controller
      * merge Plato data. The clinic must merge the duplicate records inside
      * Plato for a permanent fix.
      */
-    public function relink(Request $request, Patient $account): RedirectResponse
+    public function relink(Request $request, Patient $account, PlatoAccountLinkService $links): RedirectResponse
     {
-        $validated = $request->validate([
-            'plato_id' => ['required', 'string', 'max:191'],
-        ]);
+        $data = $request->validate(['plato_id' => ['required', 'string', 'max:191']]);
+        $back = redirect()->route('admin.app-accounts.show', ['account' => $account, 'lookup' => 1]);
 
-        $platoId = $validated['plato_id'];
-
-        // Only allow linking to a record Plato confirms belongs to this patient.
-        if (! $this->platoRecordBelongsToAccount($account, $platoId)) {
-            return redirect()
-                ->route('admin.app-accounts.show', ['account' => $account, 'lookup' => 1])
-                ->with('error', 'That Plato record does not match this account\'s NRIC or phone.');
+        try {
+            $links->relink($account, $data['plato_id'], $request->user());
+        } catch (\InvalidArgumentException $error) {
+            return $back->with('error', $error->getMessage());
         }
 
-        $conflict = Patient::withTrashed()
-            ->where('idplato', $platoId)
-            ->whereKeyNot($account->id)
-            ->first();
-
-        if ($conflict !== null) {
-            return redirect()
-                ->route('admin.app-accounts.show', ['account' => $account, 'lookup' => 1])
-                ->with('error', "That Plato record is already linked to account #{$conflict->id} ({$conflict->name}). Merge that account first.");
-        }
-
-        $previous = $account->idplato;
-        $account->update(['idplato' => $platoId]);
-
-        Log::info('Admin relinked app account to Plato record', [
-            'patient_id' => $account->id,
-            'from' => $previous,
-            'to' => $platoId,
-            'admin_id' => $request->user()->id,
-        ]);
-
-        return redirect()
-            ->route('admin.app-accounts.show', ['account' => $account, 'lookup' => 1])
-            ->with('success', 'Account relinked to the selected Plato record.');
+        return $back->with('success', 'Account relinked to the selected Plato record.');
     }
 
-    /**
-     * Merge two Plato patient records via Plato's `patient/merge` endpoint.
-     *
-     * DESTRUCTIVE and IRREVERSIBLE. Disabled unless `plato.merge.enabled` is
-     * set, requires typing Plato's acknowledgement phrase, and re-verifies that
-     * both records belong to this patient before calling Plato.
-     */
-    public function mergePlato(Request $request, Patient $account, PlatoPatientMergeService $merge): RedirectResponse
+    public function mergePlato(Request $request, Patient $account, PlatoAccountLinkService $links): RedirectResponse
     {
-        $validated = $request->validate([
+        $data = $request->validate([
             'survivor_id' => ['required', 'string', 'max:191'],
             'merged_id' => ['required', 'string', 'max:191', 'different:survivor_id'],
             'acknowledge' => ['required', 'string'],
         ]);
+        $back = redirect()->route('admin.app-accounts.show', ['account' => $account, 'lookup' => 1]);
 
-        $back = fn (string $type, string $message) => redirect()
-            ->route('admin.app-accounts.show', ['account' => $account, 'lookup' => 1])
-            ->with($type, $message);
-
-        if (! $merge->enabled()) {
-            return $back('error', 'Plato merge is disabled on this server. Set PLATO_MERGE_ENABLED=true to enable it.');
+        try {
+            $links->merge($account, $data['survivor_id'], $data['merged_id'], $data['acknowledge'], $request->user());
+        } catch (\InvalidArgumentException|\RuntimeException $error) {
+            return $back->with('error', $error->getMessage());
         }
 
-        if ($validated['acknowledge'] !== $merge->acknowledgePhrase()) {
-            return $back('error', 'Please type the acknowledgement phrase exactly to confirm.');
-        }
-
-        // Both records must genuinely belong to this patient's NRIC/phone.
-        if (! $this->platoRecordBelongsToAccount($account, $validated['survivor_id'])
-            || ! $this->platoRecordBelongsToAccount($account, $validated['merged_id'])) {
-            return $back('error', 'Both records must belong to this patient\'s NRIC or phone.');
-        }
-
-        $result = $merge->merge($validated['survivor_id'], $validated['merged_id']);
-
-        if (! empty($result['error'])) {
-            return $back('error', 'Plato merge failed: '.($result['message'] ?? 'unknown error'));
-        }
-
-        // Point the app account at the surviving record.
-        if ($account->idplato !== $validated['survivor_id']) {
-            $account->update(['idplato' => $validated['survivor_id']]);
-        }
-
-        Log::info('Admin merged Plato patient records', [
-            'patient_id' => $account->id,
-            'survivor_id' => $validated['survivor_id'],
-            'merged_id' => $validated['merged_id'],
-            'admin_id' => $request->user()->id,
-        ]);
-
-        return $back('success', 'Plato records merged into the surviving record. Letters and medical certificates may take a moment to appear.');
+        return $back->with('success', 'Plato records merged into the surviving record. Letters and medical certificates may take a moment to appear.');
     }
 
     /**
@@ -269,7 +206,7 @@ class AppAccountController extends Controller
      */
     private function fetchPlatoRecords(Patient $account): array
     {
-        $queries = $this->platoSearchQueries($account);
+        $queries = app(PlatoAccountLinkService::class)->searchQueries($account);
 
         if ($queries === []) {
             return [
@@ -363,57 +300,6 @@ class AppAccountController extends Controller
             'current_id' => $currentId,
             'current_missing' => $currentMissing,
         ];
-    }
-
-    /**
-     * Every distinct identifier we can search Plato by for this account.
-     *
-     * @return array<int, array<string,string>>
-     */
-    private function platoSearchQueries(Patient $account): array
-    {
-        $queries = [];
-
-        if (! empty($account->nric)) {
-            $queries[] = ['nric' => $account->nric];
-        }
-
-        if (! empty($account->telephone)) {
-            $queries[] = ['telephone' => $account->telephone];
-        }
-
-        return $queries;
-    }
-
-    /**
-     * Whether Plato's search returns $platoId for any of this account's
-     * identifiers (NRIC or phone).
-     */
-    private function platoRecordBelongsToAccount(Patient $account, string $platoId): bool
-    {
-        $queries = $this->platoSearchQueries($account);
-
-        if ($queries === []) {
-            return false;
-        }
-
-        $plato = app(PlatoProxyService::class);
-
-        foreach ($queries as $query) {
-            $response = $plato->proxy('GET', 'search/patient', $query);
-
-            if (! empty($response['error'])) {
-                continue;
-            }
-
-            foreach ($response['data'] ?? [] as $row) {
-                if ((string) ($row['_id'] ?? '') === $platoId) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Requests\StoreAppointmentRequest;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\CmsArticle;
@@ -13,6 +14,7 @@ use App\Models\Doctor;
 use App\Models\McpAuditLog;
 use App\Models\NotificationLog;
 use App\Models\Patient;
+use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -26,7 +28,14 @@ use Illuminate\Support\Facades\Validator;
  */
 final class McpService
 {
-    public function __construct(private readonly NotificationService $notifications, private readonly PlatoProxyService $plato) {}
+    public function __construct(
+        private readonly NotificationService $notifications,
+        private readonly PlatoProxyService $plato,
+        private readonly McpClinicRecords $clinicRecords,
+        private readonly AppointmentService $appointments,
+        private readonly PlatoSyncService $platoSync,
+        private readonly McpClinicWorkflows $workflows,
+    ) {}
 
     /**
      * Tool catalogue returned by `tools/list`.
@@ -36,6 +45,26 @@ final class McpService
     public function tools(): array
     {
         $tools = [
+            [
+                'name' => 'book_clinic_appointment',
+                'description' => 'Book an appointment using the admin booking workflow. Creates a local and Plato booking and can send a patient confirmation. Confirm the patient, date, time and clinic before booking.',
+                'inputSchema' => ['type' => 'object', 'properties' => [
+                    'patient_name' => ['type' => 'string'],
+                    'patient_nric' => ['type' => 'string'],
+                    'patient_phone' => ['type' => 'string'],
+                    'branch_id' => ['type' => 'integer'],
+                    'doctor_id' => ['type' => 'integer'],
+                    'appointment_date' => ['type' => 'string', 'format' => 'date'],
+                    'appointment_time' => ['type' => 'string', 'description' => 'Local time in HH:MM format.'],
+                    'calendar_color_id' => ['type' => 'string', 'description' => 'Calendar identifier from the clinic calendars. Optional if the doctor has exactly one active calendar.'],
+                    'notes' => ['type' => 'string'],
+                ], 'required' => ['patient_name', 'patient_nric', 'patient_phone', 'branch_id', 'doctor_id', 'appointment_date', 'appointment_time'], 'additionalProperties' => false],
+            ],
+            [
+                'name' => 'sync_plato_directory',
+                'description' => 'Sync clinic branches and doctors from Plato using the admin sync workflow. Confirm before running.',
+                'inputSchema' => ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
+            ],
             [
                 'name' => 'list_mobile_content',
                 'description' => 'List mobile app CMS content, including inactive or draft items. Choose articles, sliders, service_packages, or videos.',
@@ -207,13 +236,15 @@ final class McpService
             ],
         ];
 
-        $writeTools = ['create_promotion', 'send_push_notification', 'send_campaign_notification', 'create_mobile_article'];
+        $writeTools = ['create_promotion', 'send_push_notification', 'send_campaign_notification', 'create_mobile_article', 'book_clinic_appointment', 'sync_plato_directory'];
 
-        return array_map(static function (array $tool) use ($writeTools): array {
+        $existing = array_map(static function (array $tool) use ($writeTools): array {
             $tool['annotations'] = ['readOnlyHint' => ! in_array($tool['name'], $writeTools, true)];
 
             return $tool;
         }, $tools);
+
+        return [...$existing, ...$this->clinicRecords->tools(), ...$this->workflows->tools()];
     }
 
     /**
@@ -222,11 +253,13 @@ final class McpService
      * @param  array<string, mixed>  $arguments
      * @return array<string, mixed>
      */
-    public function call(string $name, array $arguments): array
+    public function call(string $name, array $arguments, ?User $actor = null): array
     {
         $data = match ($name) {
             'list_mobile_content' => $this->listMobileContent($arguments),
             'create_mobile_article' => $this->createMobileArticle($arguments),
+            'book_clinic_appointment' => $this->bookClinicAppointment($arguments),
+            'sync_plato_directory' => $this->syncPlatoDirectory(),
             'plato_search_patients' => $this->platoSearchPatients($arguments),
             'plato_list_appointments' => $this->platoListAppointments($arguments),
             'list_branches' => ['branches' => Branch::query()->orderBy('name')->get(['id', 'name', 'address', 'phone', 'email', 'operating_hours', 'is_active', 'is_visible_in_app'])->toArray()],
@@ -240,7 +273,9 @@ final class McpService
             'send_push_notification' => $this->sendPushNotification($arguments),
             'send_campaign_notification' => $this->sendCampaignNotification($arguments),
             'recent_activity' => $this->recentActivity($arguments),
-            default => throw new \InvalidArgumentException("Unknown tool: {$name}"),
+            default => $this->clinicRecords->call($name, $arguments)
+                ?? $this->workflows->call($name, $arguments, $actor)
+                ?? throw new \InvalidArgumentException("Unknown tool: {$name}"),
         };
 
         return $this->textResult($data);
@@ -249,6 +284,38 @@ final class McpService
     // -------------------------------------------------------------------------
     // Tools
     // -------------------------------------------------------------------------
+
+    private function bookClinicAppointment(array $arguments): array
+    {
+        $rules = (new StoreAppointmentRequest)->rules();
+        $data = Validator::make($arguments, array_diff_key($rules, array_flip(['branch_name', 'doctor_name'])))->validate();
+        $branch = Branch::where('is_active', true)->findOrFail($data['branch_id']);
+        $doctor = Doctor::where('branch_id', $branch->id)->where('is_active', true)->findOrFail($data['doctor_id']);
+        $calendars = $doctor->platoCalendars()->where('is_active', true)->pluck('plato_calendar_color_id')->unique()->values();
+        $selected = $data['calendar_color_id'] ?? ($calendars->count() === 1 ? $calendars->first() : null);
+        if (! $selected || ! $calendars->containsStrict($selected)) {
+            throw new \InvalidArgumentException('Select an active calendar for this doctor from the calendars resource.');
+        }
+        $data['calendar_color_id'] = $selected;
+
+        $result = $this->appointments->createAppointment($data + ['branch_name' => $branch->name, 'doctor_name' => $doctor->name]);
+
+        return [
+            'appointment_id' => $result['appointment']->id,
+            'plato_appointment_id' => $result['plato_appointment_id'],
+            'status' => $result['appointment']->status,
+        ];
+    }
+
+    private function syncPlatoDirectory(): array
+    {
+        $result = $this->platoSync->syncAll();
+        if (! $result['success']) {
+            throw new \RuntimeException($result['message']);
+        }
+
+        return $result;
+    }
 
     private function listMobileContent(array $args): array
     {

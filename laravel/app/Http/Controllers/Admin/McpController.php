@@ -9,6 +9,7 @@ use App\Services\McpService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -32,10 +33,10 @@ class McpController extends Controller
             'token' => $token,
             'endpoint' => $appUrl.'/api/mcp',
             'generatedAt' => $settings['mcp_token_generated_at'] ?? null,
+            'tokenHasOwner' => filled($settings['mcp_token_owner_id'] ?? null),
             'lastUsedAt' => $settings['mcp_last_used_at'] ?? null,
             'tools' => $this->service->tools(),
             'logs' => McpAuditLog::query()->latest()->limit(20)->get(),
-            'writeTools' => ['create_promotion', 'send_push_notification', 'send_campaign_notification', 'create_mobile_article'],
         ]);
     }
 
@@ -44,7 +45,7 @@ class McpController extends Controller
         $enable = $request->boolean('enable');
 
         if ($enable && Setting::where('key', 'mcp_token')->doesntExist()) {
-            $this->generateToken();
+            $this->generateToken($request->user()->id);
         }
 
         Setting::updateOrCreate(
@@ -52,14 +53,12 @@ class McpController extends Controller
             ['value' => $enable ? '1' : '0', 'description' => 'MCP access enabled'],
         );
 
-        return back()->with('success', $enable
-            ? 'MCP access enabled. Claude can now connect using the URL and token below.'
-            : 'MCP access disabled. Claude can no longer connect.');
+        return back()->with('success', $enable ? 'Akses MCP diaktifkan untuk Claude dan ChatGPT.' : 'Akses MCP dimatikan.');
     }
 
-    public function regenerate(): RedirectResponse
+    public function regenerate(Request $request): RedirectResponse
     {
-        $this->generateToken();
+        $this->generateToken($request->user()->id);
 
         Setting::updateOrCreate(
             ['key' => 'mcp_enabled'],
@@ -69,19 +68,24 @@ class McpController extends Controller
         return back()->with('success', 'New MCP token generated. Copy the new token into your Claude config — the old one no longer works.');
     }
 
-    private function generateToken(): void
+    private function generateToken(int $ownerId): void
     {
         $token = 'hecl_'.Str::random(48);
 
-        Setting::updateOrCreate(
-            ['key' => 'mcp_token'],
-            ['value' => Crypt::encryptString($token), 'description' => 'MCP bearer token (encrypted)'],
-        );
-
-        Setting::updateOrCreate(
-            ['key' => 'mcp_token_generated_at'],
-            ['value' => now()->toDateTimeString(), 'description' => 'MCP token generated at'],
-        );
+        DB::transaction(function () use ($token, $ownerId) {
+            Setting::updateOrCreate(
+                ['key' => 'mcp_token'],
+                ['value' => Crypt::encryptString($token), 'description' => 'MCP bearer token (encrypted)'],
+            );
+            Setting::updateOrCreate(
+                ['key' => 'mcp_token_generated_at'],
+                ['value' => now()->toDateTimeString(), 'description' => 'MCP token generated at'],
+            );
+            Setting::updateOrCreate(
+                ['key' => 'mcp_token_owner_id'],
+                ['value' => (string) $ownerId, 'description' => 'Super admin who generated the MCP token'],
+            );
+        });
     }
 
     private function decryptToken(?string $encrypted): string

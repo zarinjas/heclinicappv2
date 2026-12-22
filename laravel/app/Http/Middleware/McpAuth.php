@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\Setting;
+use App\Models\User;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,11 +20,12 @@ class McpAuth
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (Setting::where('key', 'mcp_enabled')->value('value') !== '1') {
+        $settings = Setting::whereIn('key', ['mcp_enabled', 'mcp_token', 'mcp_token_owner_id'])->pluck('value', 'key');
+        if (($settings['mcp_enabled'] ?? null) !== '1') {
             return $this->error('MCP access is disabled. Enable it from the admin MCP page.', -32000, 503);
         }
 
-        $stored = Setting::where('key', 'mcp_token')->value('value');
+        $stored = $settings['mcp_token'] ?? null;
 
         $expected = null;
         try {
@@ -36,7 +38,13 @@ class McpAuth
 
         $provided = $request->bearerToken() ?: $request->header('X-Mcp-Token');
 
-        if (! is_string($provided) || $provided === '' || ! is_string($expected) || ! hash_equals($expected, $provided)) {
+        if (is_string($provided) && $provided !== '' && is_string($expected) && hash_equals($expected, $provided)) {
+            $ownerId = $settings['mcp_token_owner_id'] ?? null;
+            $user = $ownerId ? User::find($ownerId) : null;
+            if ($ownerId && ! $user?->isSuperAdmin()) {
+                return $this->error('MCP token owner is no longer a super admin. Generate a new token.', -32001, 401);
+            }
+        } else {
             $user = is_string($provided) && substr_count($provided, '.') === 2
                 ? Auth::guard('mcp-oauth')->user()
                 : null;
@@ -45,6 +53,10 @@ class McpAuth
                 return $this->error('Invalid or missing MCP token.', -32001, 401);
             }
 
+        }
+
+        $request->attributes->set('mcp_actor', $user);
+        if ($user) {
             $request->setUserResolver(fn () => $user);
         }
 

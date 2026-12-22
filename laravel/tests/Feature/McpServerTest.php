@@ -94,6 +94,79 @@ class McpServerTest extends TestCase
         $this->assertSame(['other-device'], $method->invoke($service, []));
     }
 
+    public function test_clinic_record_catalogue_reads_every_resource_and_validates_writes(): void
+    {
+        $token = $this->enableMcp();
+        $call = function (string $name, array $arguments) use ($token): array {
+            return $this->rpc($token, [
+                'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+                'params' => ['name' => $name, 'arguments' => $arguments],
+            ])->assertOk()->json('result');
+        };
+        $description = $call('describe_clinic_records', []);
+        $this->assertFalse($description['isError'], $description['content'][0]['text']);
+        $resources = json_decode($description['content'][0]['text'], true)['resources'];
+        foreach (array_keys($resources) as $resource) {
+            $result = $call('list_clinic_records', ['resource' => $resource]);
+            $this->assertFalse($result['isError'], $resource.': '.$result['content'][0]['text']);
+        }
+
+        $created = $call('save_clinic_record', ['resource' => 'branches', 'values' => [
+            'name' => 'Clinic MCP', 'is_active' => true, 'plato_facility_id' => 'MCP-test',
+        ]]);
+        $this->assertFalse($created['isError'], $created['content'][0]['text']);
+        $id = json_decode($created['content'][0]['text'], true)['record']['id'];
+        $updated = $call('save_clinic_record', ['resource' => 'branches', 'id' => $id, 'values' => ['phone' => '0123456789']]);
+        $this->assertFalse($updated['isError'], $updated['content'][0]['text']);
+        $this->assertDatabaseHas('branches', ['id' => $id, 'name' => 'Clinic MCP', 'phone' => '0123456789', 'is_active' => true]);
+        $this->assertTrue($call('save_clinic_record', ['resource' => 'branches', 'id' => $id, 'values' => ['id' => 1234]])['isError']);
+    }
+
+    public function test_claude_token_attributes_patient_metadata_to_its_super_admin_owner(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        $this->actingAs($admin)->post(route('admin.mcp.regenerate'))->assertRedirect();
+        $token = Crypt::decryptString(Setting::where('key', 'mcp_token')->value('value'));
+        $request = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'save_patient_metadata', 'arguments' => ['patient_id' => 'fake-patient', 'tags' => ['follow-up']],
+        ]];
+
+        $this->rpc($token, $request)->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertDatabaseHas('patient_metadata', ['patient_plato_uid' => 'fake-patient', 'updated_by' => $admin->id]);
+        $admin->update(['role' => User::ROLE_STAFF]);
+        $this->rpc($token, $request)->assertUnauthorized();
+    }
+
+    public function test_mcp_books_and_cancels_appointments_via_plato(): void
+    {
+        $token = $this->enableMcp();
+        $branch = Branch::create(['name' => 'Clinic', 'is_active' => true]);
+        $doctor = Doctor::create(['name' => 'Doctor', 'branch_id' => $branch->id, 'is_active' => true]);
+        $doctor->platoCalendars()->create(['plato_calendar_color_id' => 'calendar-1', 'is_active' => true]);
+        config(['plato.base_url' => 'https://plato.example.test/api', 'plato.cache.store' => 'array', 'plato.cache.enabled' => false]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'plato.example.test/api/search/patient*' => Http::response([]),
+            'plato.example.test/api/appointment' => Http::response(['id' => 'booking-1'], 201),
+            'plato.example.test/api/appointment/booking-1/cancel' => Http::response([], 200),
+        ]);
+
+        $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'book_clinic_appointment', 'arguments' => [
+                'patient_name' => 'Test Patient', 'patient_nric' => '123456789012', 'patient_phone' => '0123456789',
+                'branch_id' => $branch->id, 'doctor_id' => $doctor->id,
+                'appointment_date' => now()->addDay()->toDateString(), 'appointment_time' => '10:30',
+            ],
+        ]])->assertOk()->assertJsonPath('result.isError', false);
+        Http::assertSent(fn ($request) => $request->url() === 'https://plato.example.test/api/appointment' && $request['color'] === 'calendar-1');
+        $this->assertDatabaseHas('appointments', ['plato_appointment_id' => 'booking-1', 'status' => 'confirmed']);
+
+        $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => [
+            'name' => 'plato_cancel_appointment', 'arguments' => ['appointment_id' => 'booking-1', 'reason' => 'Test cancellation'],
+        ]])->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertDatabaseHas('appointments', ['plato_appointment_id' => 'booking-1', 'status' => 'cancelled']);
+    }
+
     public function test_initialized_notification_returns_202(): void
     {
         $token = $this->enableMcp();
@@ -142,7 +215,7 @@ class McpServerTest extends TestCase
         $response = $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'plato_search_patients', 'arguments' => ['name' => 'Patient Example']]]);
         $response->assertOk()->assertJsonPath('result.isError', false);
         $this->assertStringContainsString('Patient Example', $response->json('result.content.0.text'));
-        $this->assertDatabaseHas('mcp_audit_logs', ['tool' => 'plato_search_patients', 'summary' => 'Plato data retrieved.']);
+        $this->assertDatabaseHas('mcp_audit_logs', ['tool' => 'plato_search_patients', 'summary' => 'Tool completed.']);
         Http::assertSent(fn ($request) => str_contains($request->url(), '/search/patient') && $request['name'] === 'Patient Example');
     }
 

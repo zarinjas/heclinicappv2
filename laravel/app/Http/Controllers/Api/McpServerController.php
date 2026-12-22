@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\McpAuditLog;
 use App\Services\McpService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -170,21 +172,28 @@ class McpServerController extends Controller
             throw new \InvalidArgumentException('Missing tool name.');
         }
 
-        try {
-            $result = $service->call($name, $arguments);
+        $sensitive = str_starts_with($name, 'plato_')
+            || in_array($name, ['book_clinic_appointment', 'list_clinic_records', 'list_patient_documents', 'save_patient_metadata'], true);
 
-            $sensitivePlatoRead = in_array($name, ['plato_search_patients', 'plato_list_appointments'], true);
-            $this->audit($request, $name, $sensitivePlatoRead ? [] : $arguments, 'success', $sensitivePlatoRead ? 'Plato data retrieved.' : $this->summarize($result));
+        try {
+            $result = $service->call($name, $arguments, $request->attributes->get('mcp_actor'));
+
+            $this->audit($request, $name, $sensitive ? [] : $arguments, 'success', $sensitive ? 'Tool completed.' : $this->summarize($result));
 
             return $result;
         } catch (\Throwable $e) {
-            $this->audit($request, $name, $arguments, 'error', $e->getMessage());
+            $message = match (true) {
+                $e instanceof ModelNotFoundException => 'The requested record was not found.',
+                $e instanceof QueryException => 'The database rejected this operation.',
+                default => $e->getMessage(),
+            };
+            $this->audit($request, $name, $sensitive ? [] : $arguments, 'error', $sensitive ? 'Tool failed.' : $message);
 
             // Report tool failures to the model instead of breaking the session.
             return [
                 'content' => [[
                     'type' => 'text',
-                    'text' => 'Error: '.$e->getMessage(),
+                    'text' => 'Error: '.$message,
                 ]],
                 'isError' => true,
             ];
@@ -206,8 +215,8 @@ class McpServerController extends Controller
             'You are connected to the He Clinic admin panel.',
             'Use these tools to answer admin questions about patients, registrations, campaigns, promotions and notifications.',
             'Some tools mask contact details; Plato tools return the records provided by Plato.',
-            'WRITE tools (create_promotion, create_mobile_article, send_push_notification, send_campaign_notification) change real data or message real patients.',
-            'Before calling any write tool you MUST show the user exactly what will happen (title, body, audience/campaign) and wait for explicit confirmation.',
+            'Tools marked as writes can change clinic and mobile app data, create appointments, or message real patients.',
+            'Before calling a write tool, show the user the proposed changes and exact records or recipients, and wait for confirmation.',
         ]);
     }
 

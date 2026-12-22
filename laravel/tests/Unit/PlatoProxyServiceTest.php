@@ -3,8 +3,10 @@
 namespace Tests\Unit;
 
 use App\Jobs\RefreshPlatoCache;
+use App\Models\Setting;
 use App\Services\PlatoProxyService;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -40,6 +42,21 @@ class PlatoProxyServiceTest extends TestCase
 
         $this->assertSame($first, $second);
         Http::assertSentCount(1);
+    }
+
+    public function test_health_and_proxy_retry_a_rejected_stored_token_with_the_deployment_token(): void
+    {
+        Setting::create(['key' => 'plato_api_token', 'value' => Crypt::encryptString('old-token')]);
+        Http::fake(fn ($request) => $request->hasHeader('Authorization', 'Bearer test-token')
+            ? Http::response(['accepted' => true])
+            : Http::response([], 401));
+
+        $service = app(PlatoProxyService::class);
+        $health = $service->healthCheck();
+        $this->assertTrue($health['plato_connected']);
+        $this->assertSame(200, $health['plato_http_status']);
+        $this->assertSame(200, $service->proxy('POST', 'appointment', [], ['date' => '2030-01-01'])['status']);
+        Http::assertSentCount(4);
     }
 
     public function test_stale_cache_is_returned_and_refresh_is_queued_on_rate_limit(): void

@@ -245,8 +245,11 @@
 
     {{-- Tools --}}
     <div class="bg-white rounded-xl border border-gray-200 p-6">
-        <h2 class="text-lg font-semibold text-[#0F1B3D] mb-1">Tool yang tersedia untuk Claude</h2>
-        <p class="text-sm text-gray-600 mb-4">Claude dan ChatGPT boleh menggunakan {{ count($tools) }} tool di bawah. Fungsi panel yang tidak disenaraikan belum tersedia melalui AI.</p>
+        <h2 class="text-lg font-semibold text-[#0F1B3D] mb-1">Tool Claude dan ChatGPT</h2>
+        <p class="text-sm text-gray-600 mb-4">{{ count($tools) }} tool tersedia. Untuk melihat medan dan operasi rekod klinik atau CMS, minta AI gunakan <code>describe_clinic_records</code>.</p>
+        @if ($token && ! $tokenHasOwner)
+            <p class="text-sm text-amber-900 bg-amber-50 rounded-lg p-3 mb-4">Jana token Claude baharu untuk tindakan yang perlu direkod atas nama super admin, seperti urusan baucar, nota pesakit dan gabung akaun.</p>
+        @endif
 
         <div class="overflow-x-auto">
             <table class="w-full text-sm">
@@ -259,7 +262,7 @@
                 </thead>
                 <tbody class="divide-y divide-gray-100">
                     @foreach ($tools as $tool)
-                        @php $isWrite = in_array($tool['name'], $writeTools, true); @endphp
+                        @php $isWrite = ! ($tool['annotations']['readOnlyHint'] ?? false); @endphp
                         <tr class="align-top">
                             <td class="py-3 pr-4 font-mono text-xs text-[#0F1B3D] whitespace-nowrap">{{ $tool['name'] }}</td>
                             <td class="py-3 pr-4 text-gray-600">{{ $tool['description'] }}</td>
