@@ -13,6 +13,7 @@
         "laravel/passport": "^13.0",
         "laravel/sanctum": "^4.3",
         "laravel/tinker": "^3.0",
+        "lcobucci/jwt": "^5.6.0 <5.7",
         "resend/resend-laravel": "^1.4",
         "symfony/psr-http-message-bridge": "^7.4",
         "symfony/yaml": "^7.4"
@@ -86,6 +87,9 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "platform": {
+            "php": "8.3.31"
         }
     },
     "minimum-stability": "stable",
