@@ -173,7 +173,7 @@ class McpServerController extends Controller
         }
 
         $sensitive = str_starts_with($name, 'plato_')
-            || in_array($name, ['book_clinic_appointment', 'list_clinic_records', 'list_patient_documents', 'save_patient_metadata'], true);
+            || in_array($name, ['book_clinic_appointment', 'list_clinic_records', 'list_patient_documents', 'save_patient_metadata', 'get_mobile_settings'], true);
 
         try {
             $result = $service->call($name, $arguments, $request->attributes->get('mcp_actor'));

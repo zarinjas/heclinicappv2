@@ -3,9 +3,12 @@
 namespace App\Services;
 
 use App\Models\Appointment;
+use App\Models\Branch;
+use App\Models\LoyaltyConfig;
 use App\Models\LoyaltyRedemption;
 use App\Models\Patient;
 use App\Models\PatientMetadata;
+use App\Models\Setting;
 use App\Models\User;
 use App\Models\UserVoucher;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +63,14 @@ final class McpClinicWorkflows
             $this->tool('plato_merge_patient_records', 'Irreversibly merge two verified Plato records for one mobile account. The existing Plato merge setting must be enabled. Ask the admin to provide the exact acknowledgement phrase displayed in the account page.', [
                 'account_id' => $id, 'survivor_id' => $text, 'merged_id' => $text, 'acknowledge' => $text,
             ], ['account_id', 'survivor_id', 'merged_id', 'acknowledge'], false, true),
+            $this->tool('get_mobile_settings', 'Read clinic contact information, mobile branding, telehealth settings, and editable loyalty settings.', [], []),
+            $this->tool('update_mobile_settings', 'Update specified mobile, contact, or loyalty settings. Use get_mobile_settings for editable field names. Confirm public-facing changes and loyalty rates.', [
+                'settings' => ['type' => 'object'],
+                'loyalty' => ['type' => 'object'],
+            ], [], false),
+            $this->tool('plato_send_whatsapp', 'Send a WhatsApp message using the admin panel’s Plato integration. Confirm the recipient and exact message with the admin first.', [
+                'branch_id' => $id, 'recipient_phone' => $text, 'message' => $text,
+            ], ['branch_id', 'recipient_phone', 'message'], false, true),
         ];
     }
 
@@ -77,6 +88,9 @@ final class McpClinicWorkflows
             'merge_mobile_accounts' => $this->mergeAccounts($args, $this->requireActor($actor)),
             'relink_mobile_account' => $this->relinkAccount($args, $this->requireActor($actor)),
             'plato_merge_patient_records' => $this->mergePlatoRecords($args, $this->requireActor($actor)),
+            'get_mobile_settings' => $this->mobileSettings(),
+            'update_mobile_settings' => $this->saveMobileSettings($args, $this->requireActor($actor)),
+            'plato_send_whatsapp' => $this->sendWhatsApp($args),
             default => null,
         };
     }
@@ -229,6 +243,100 @@ final class McpClinicWorkflows
         }
     }
 
+    private function mobileSettingRules(): array
+    {
+        return [
+            'branding_app_name' => 'string|max:100', 'branding_app_short_name' => 'string|max:10',
+            'branding_tagline' => 'string|max:200',
+            'branding_primary_color' => 'hex_color|size:7', 'branding_accent_color' => 'hex_color|size:7',
+            'branding_splash_bg_color' => 'hex_color|size:7',
+            'contact_company_name' => 'string|max:150', 'contact_support_email' => 'email|max:255',
+            'contact_phone' => 'string|max:30', 'contact_website' => 'url:http,https|max:255',
+            'contact_address' => 'string|max:500', 'contact_operating_hours' => 'json|max:2000',
+            'about_app_description' => 'string|max:2000', 'about_app_version' => 'string|max:30',
+            'telehealth_title' => 'string|max:255', 'telehealth_description' => 'string|max:1000',
+            'telehealth_features' => 'json|max:2000', 'telehealth_whatsapp' => 'string|max:20',
+            'telehealth_price' => 'string|max:100', 'telehealth_hours' => 'string|max:255',
+            'telehealth_button_label' => 'string|max:100', 'clinic_about_text' => 'string|max:2000',
+            'clinic_operating_hours' => 'json|max:2000', 'clinic_contact_email' => 'email|max:255',
+            'clinic_whatsapp' => 'string|max:20', 'document_upload_admin_email' => 'email|max:191',
+        ];
+    }
+
+    private function loyaltySettingRules(): array
+    {
+        return [
+            'earn_rate' => 'numeric|min:0', 'redemption_rate' => 'numeric|min:0',
+            'min_redemption' => 'integer|min:1', 'max_per_txn' => 'integer|min:1',
+            'expiry_months' => 'integer|min:1', 'redemption_expiry_days' => 'integer|min:1',
+        ];
+    }
+
+    private function mobileSettings(): array
+    {
+        $keys = array_keys($this->mobileSettingRules());
+        $loyaltyKeys = array_keys($this->loyaltySettingRules());
+
+        return [
+            'settings' => array_replace(array_fill_keys($keys, null), Setting::whereIn('key', $keys)->pluck('value', 'key')->all()),
+            'loyalty' => array_replace(array_fill_keys($loyaltyKeys, null), LoyaltyConfig::whereIn('key_name', $loyaltyKeys)->pluck('value', 'key_name')->all()),
+        ];
+    }
+
+    private function saveMobileSettings(array $args, User $actor): array
+    {
+        $settings = $this->mobileSettingRules();
+        $loyalty = $this->loyaltySettingRules();
+        $rules = ['settings' => ['sometimes', 'array:'.implode(',', array_keys($settings))], 'loyalty' => ['sometimes', 'array:'.implode(',', array_keys($loyalty))]];
+        foreach (['settings' => $settings, 'loyalty' => $loyalty] as $group => $fields) {
+            foreach ($fields as $key => $rule) {
+                $rules[$group.'.'.$key] = 'sometimes|required|'.$rule;
+            }
+        }
+
+        $data = $this->validate($args, $rules);
+        if (empty($data['settings']) && empty($data['loyalty'])) {
+            throw new InvalidArgumentException('Provide at least one setting to update.');
+        }
+        foreach (['contact_operating_hours', 'telehealth_features', 'clinic_operating_hours'] as $key) {
+            if (isset($data['settings'][$key]) && ! is_array(json_decode($data['settings'][$key], true))) {
+                throw new InvalidArgumentException($key.' must contain a JSON array.');
+            }
+        }
+
+        DB::transaction(function () use ($data, $actor) {
+            foreach ($data['settings'] ?? [] as $key => $value) {
+                Setting::updateOrCreate(['key' => $key], ['value' => $value]);
+            }
+            foreach ($data['loyalty'] ?? [] as $key => $value) {
+                LoyaltyConfig::updateOrCreate(['key_name' => $key], ['value' => (string) $value, 'updated_by' => $actor->id]);
+            }
+        });
+        if (! empty($data['loyalty'])) {
+            LoyaltyConfig::flushCache();
+        }
+
+        return ['settings' => array_keys($data['settings'] ?? []), 'loyalty' => array_keys($data['loyalty'] ?? [])];
+    }
+
+    private function sendWhatsApp(array $args): array
+    {
+        $data = $this->validate($args, [
+            'branch_id' => ['required', 'integer', 'min:1'],
+            'recipient_phone' => ['required', 'string', 'max:20', 'regex:/^\+?[0-9]{8,18}$/D'],
+            'message' => ['required', 'string', 'max:4096'],
+        ]);
+        $branch = Branch::findOrFail($data['branch_id']);
+        if (empty($branch->whatsapp_number)) {
+            throw new InvalidArgumentException('The selected branch has no WhatsApp number configured.');
+        }
+        $this->requirePlatoSuccess($this->plato->proxy('POST', 'whatsapp/send', [], [
+            'phone' => $data['recipient_phone'], 'message' => $data['message'],
+        ]));
+
+        return ['sent' => true, 'branch_id' => $branch->id];
+    }
+
     private function idRules(): array
     {
         return ['required', 'string', 'max:191', 'regex:/^[A-Za-z0-9_-]+$/D'];
@@ -244,7 +352,7 @@ final class McpClinicWorkflows
         return [
             'name' => $name,
             'description' => $description,
-            'inputSchema' => ['type' => 'object', 'properties' => $properties, 'required' => $required, 'additionalProperties' => false],
+            'inputSchema' => ['type' => 'object', 'properties' => (object) $properties, 'required' => $required, 'additionalProperties' => false],
             'annotations' => ['readOnlyHint' => $readOnly, 'destructiveHint' => $destructive],
         ];
     }

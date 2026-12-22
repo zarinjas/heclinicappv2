@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Appointment;
 use App\Models\Branch;
 use App\Models\Doctor;
+use App\Models\McpAuditLog;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Models\User;
@@ -133,6 +134,16 @@ class McpServerTest extends TestCase
 
         $this->rpc($token, $request)->assertOk()->assertJsonPath('result.isError', false);
         $this->assertDatabaseHas('patient_metadata', ['patient_plato_uid' => 'fake-patient', 'updated_by' => $admin->id]);
+        $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => [
+            'name' => 'update_mobile_settings',
+            'arguments' => ['settings' => ['branding_primary_color' => '#131C3C'], 'loyalty' => ['earn_rate' => 2]],
+        ]])->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertDatabaseHas('settings', ['key' => 'branding_primary_color', 'value' => '#131C3C']);
+        $this->assertDatabaseHas('loyalty_config', ['key_name' => 'earn_rate', 'value' => '2', 'updated_by' => $admin->id]);
+        $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 3, 'method' => 'tools/call', 'params' => [
+            'name' => 'update_mobile_settings',
+            'arguments' => ['settings' => ['plato_api_token' => 'unexpected-value']],
+        ]])->assertOk()->assertJsonPath('result.isError', true);
         $admin->update(['role' => User::ROLE_STAFF]);
         $this->rpc($token, $request)->assertUnauthorized();
     }
@@ -165,6 +176,25 @@ class McpServerTest extends TestCase
             'name' => 'plato_cancel_appointment', 'arguments' => ['appointment_id' => 'booking-1', 'reason' => 'Test cancellation'],
         ]])->assertOk()->assertJsonPath('result.isError', false);
         $this->assertDatabaseHas('appointments', ['plato_appointment_id' => 'booking-1', 'status' => 'cancelled']);
+    }
+
+    public function test_mcp_whatsapp_uses_the_plato_workflow_and_leaves_message_out_of_the_audit_log(): void
+    {
+        $token = $this->enableMcp();
+        $branch = Branch::create(['name' => 'Clinic', 'whatsapp_number' => '+60123456789']);
+        config(['plato.base_url' => 'https://plato.example.test/api', 'plato.cache.store' => 'array', 'plato.cache.enabled' => false]);
+        Http::preventStrayRequests();
+        Http::fake(['plato.example.test/api/whatsapp/send' => Http::response(['sent' => true])]);
+
+        $this->rpc($token, ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'plato_send_whatsapp', 'arguments' => [
+                'branch_id' => $branch->id, 'recipient_phone' => '60123456780', 'message' => 'Test message',
+            ],
+        ]])->assertOk()->assertJsonPath('result.isError', false);
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://plato.example.test/api/whatsapp/send'
+            && $request['phone'] === '60123456780' && $request['message'] === 'Test message');
+        $this->assertSame([], McpAuditLog::where('tool', 'plato_send_whatsapp')->firstOrFail()->arguments);
     }
 
     public function test_initialized_notification_returns_202(): void
