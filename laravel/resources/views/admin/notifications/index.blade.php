@@ -225,7 +225,10 @@
                                     </span>
                                     @if ($notification->delivered_count || $notification->failed_count)
                                         <div class="text-[11px] text-gray-400 mt-1">
-                                            {{ $notification->delivered_count }} delivered@if ($notification->failed_count), {{ $notification->failed_count }} failed @endif
+                                            {{ $notification->delivered_count }} delivered
+                                            @if ($notification->failed_count)
+                                                , {{ $notification->failed_count }} failed
+                                            @endif
                                         </div>
                                     @endif
                                 </td>
