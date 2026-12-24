@@ -45,6 +45,10 @@
                     Apabila diaktifkan, aplikasi AI yang disambungkan boleh menggunakan tool yang disenaraikan di bawah,
                     termasuk membaca data dan melakukan tindakan seperti menghantar push dan membuat promo.
                 </p>
+                <p class="mt-2 text-sm text-gray-700">
+                    Akses server merangkumi {{ count(array_filter($tools, fn ($tool) => ! ($tool['annotations']['readOnlyHint'] ?? false))) }} tool tulis.
+                    Kebenaran setiap tool dalam Claude atau ChatGPT juga perlu diaktifkan.
+                </p>
             </div>
 
             <div class="flex flex-wrap gap-2">
@@ -133,6 +137,15 @@
 
         <details open class="border border-gray-200 rounded-xl p-4">
         <summary class="cursor-pointer font-semibold text-[#0F1B3D] mb-4">Claude — panduan sambungan</summary>
+        <details class="mb-5 border border-gray-200 rounded-lg p-4">
+            <summary class="cursor-pointer font-medium text-[#0F1B3D]">Claude menyatakan akses baca sahaja?</summary>
+            <ol class="list-decimal ml-5 mt-3 space-y-2 text-sm text-gray-700">
+                <li>Minta Claude panggil <code>get_connection_access</code> dan semak senarai <code>write_tools</code>.</li>
+                <li>Jika tool baharu belum muncul, sambung semula connector dan mulakan perbualan baharu.</li>
+                <li>Semak kebenaran tool pada connector Claude. Untuk Team atau Enterprise, pemilik organisasi boleh semak Connectors → Tools dan kebenaran write/delete.</li>
+            </ol>
+            <a href="https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities" target="_blank" rel="noopener noreferrer" class="inline-block mt-3 text-sm underline text-[#0F1B3D]">Panduan kebenaran connector Claude</a>
+        </details>
 
         <div class="border border-gray-200 rounded-xl overflow-hidden mb-5">
             <div class="bg-gray-50 px-4 py-3 border-b border-gray-200">

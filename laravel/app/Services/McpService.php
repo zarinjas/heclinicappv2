@@ -28,6 +28,8 @@ use Illuminate\Support\Facades\Validator;
  */
 final class McpService
 {
+    public const SERVER_VERSION = '1.1.0';
+
     public function __construct(
         private readonly NotificationService $notifications,
         private readonly PlatoProxyService $plato,
@@ -45,6 +47,11 @@ final class McpService
     public function tools(): array
     {
         $tools = [
+            [
+                'name' => 'get_connection_access',
+                'description' => 'Check this authenticated server connection, its read/write tool catalogue and linked admin identity. Use this before claiming the connection is read-only. Claude or ChatGPT may separately restrict tools in their connector settings.',
+                'inputSchema' => ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
+            ],
             [
                 'name' => 'book_clinic_appointment',
                 'description' => 'Book an appointment using the admin booking workflow. Creates a local and Plato booking and can send a patient confirmation. Confirm the patient, date, time and clinic before booking.',
@@ -256,6 +263,7 @@ final class McpService
     public function call(string $name, array $arguments, ?User $actor = null): array
     {
         $data = match ($name) {
+            'get_connection_access' => $this->connectionAccess($actor),
             'list_mobile_content' => $this->listMobileContent($arguments),
             'create_mobile_article' => $this->createMobileArticle($arguments),
             'book_clinic_appointment' => $this->bookClinicAppointment($arguments),
@@ -284,6 +292,34 @@ final class McpService
     // -------------------------------------------------------------------------
     // Tools
     // -------------------------------------------------------------------------
+
+    private function connectionAccess(?User $actor): array
+    {
+        $tools = $this->tools();
+        $read = [];
+        $write = [];
+        foreach ($tools as $tool) {
+            if ($tool['annotations']['readOnlyHint'] ?? false) {
+                $read[] = $tool['name'];
+            } else {
+                $write[] = $tool['name'];
+            }
+        }
+
+        return [
+            'server' => 'he-clinic-admin',
+            'version' => self::SERVER_VERSION,
+            'server_access' => 'read_write',
+            'admin_identity_linked' => $actor !== null,
+            'read_tools' => $read,
+            'write_tools' => $write,
+            'operation_details_tool' => 'describe_clinic_records',
+            'client_permissions' => 'Claude or ChatGPT controls which of these server tools are enabled in the current conversation.',
+            'identity_requirement' => $actor === null
+                ? 'Some write workflows require an admin identity. Reconnect using OAuth or generate a new Claude token in the admin panel.'
+                : 'Admin identity is linked for workflows that require attribution.',
+        ];
+    }
 
     private function bookClinicAppointment(array $arguments): array
     {

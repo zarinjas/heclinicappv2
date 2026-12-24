@@ -93,7 +93,7 @@ class McpServerController extends Controller
                         'capabilities' => ['tools' => ['listChanged' => false]],
                         'serverInfo' => [
                             'name' => 'he-clinic-admin',
-                            'version' => '1.0.0',
+                            'version' => McpService::SERVER_VERSION,
                         ],
                         'instructions' => $this->instructions(),
                     ];
@@ -213,7 +213,10 @@ class McpServerController extends Controller
     {
         return implode(' ', [
             'You are connected to the He Clinic admin panel.',
-            'Use these tools to answer admin questions about patients, registrations, campaigns, promotions and notifications.',
+            'This server provides read and write tools for authorized administration of clinic, mobile app, and Plato workflows.',
+            'Use get_connection_access to inspect the server tool catalogue and linked admin identity before describing access permissions.',
+            'For example, save_clinic_record can create or update supported CMS and clinic records, and book_clinic_appointment can create appointments.',
+            'Claude or ChatGPT may separately restrict tool use. A blocked client permission must be changed in that client.',
             'Some tools mask contact details; Plato tools return the records provided by Plato.',
             'Tools marked as writes can change clinic and mobile app data, create appointments, or message real patients.',
             'Before calling a write tool, show the user the proposed changes and exact records or recipients, and wait for confirmation.',

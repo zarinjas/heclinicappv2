@@ -9,6 +9,7 @@ use App\Models\McpAuditLog;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\McpService;
 use App\Services\NotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
@@ -65,6 +66,7 @@ class McpServerTest extends TestCase
         ])
             ->assertOk()
             ->assertJsonPath('result.serverInfo.name', 'he-clinic-admin')
+            ->assertJsonPath('result.serverInfo.version', McpService::SERVER_VERSION)
             ->assertJsonPath('result.protocolVersion', '2025-06-18');
     }
 
@@ -81,6 +83,23 @@ class McpServerTest extends TestCase
         $tools = collect($response->json('result.tools'))->keyBy('name');
         $this->assertTrue($tools['list_registrations']['annotations']['readOnlyHint']);
         $this->assertFalse($tools['send_campaign_notification']['annotations']['readOnlyHint']);
+    }
+
+    public function test_connection_access_reports_write_tools_without_changing_data(): void
+    {
+        $token = $this->enableMcp();
+        $response = $this->rpc($token, [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'get_connection_access', 'arguments' => new \stdClass],
+        ])->assertOk()->assertJsonPath('result.isError', false);
+        $access = json_decode($response->json('result.content.0.text'), true);
+        $this->assertSame('read_write', $access['server_access']);
+        $this->assertFalse($access['admin_identity_linked']);
+        $this->assertContains('save_clinic_record', $access['write_tools']);
+        $this->assertContains('book_clinic_appointment', $access['write_tools']);
+        $this->assertNotContains('save_clinic_record', $access['read_tools']);
+        $this->assertDatabaseCount('cms_promotions', 0);
+        $this->assertDatabaseCount('appointments', 0);
     }
 
     public function test_targeted_push_without_a_device_does_not_broadcast(): void
@@ -128,6 +147,11 @@ class McpServerTest extends TestCase
         $admin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
         $this->actingAs($admin)->post(route('admin.mcp.regenerate'))->assertRedirect();
         $token = Crypt::decryptString(Setting::where('key', 'mcp_token')->value('value'));
+        $access = $this->rpc($token, [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'get_connection_access', 'arguments' => new \stdClass],
+        ])->assertOk()->assertJsonPath('result.isError', false);
+        $this->assertTrue(json_decode($access->json('result.content.0.text'), true)['admin_identity_linked']);
         $request = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
             'name' => 'save_patient_metadata', 'arguments' => ['patient_id' => 'fake-patient', 'tags' => ['follow-up']],
         ]];
